@@ -23,10 +23,6 @@
   .panel { background: #fff; padding: 18px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 18px; }
   .panel-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
   select { padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 14px; background: #fff; }
-  .table-wrap { max-height: 280px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; }
-  th, td { padding: 10px 14px; border-bottom: 1px solid #e2e8f0; }
-  th { background: #f8fafc; position: sticky; top: 0; color: #475569; }
 </style>
 </head>
 <body>
@@ -76,23 +72,6 @@
   <div class="panel">
     <h3 style="margin-top:0;">Biểu đồ 2: Trạng thái Chuyển động PIR (S2)</h3>
     <canvas id="pirChart" height="65"></canvas>
-  </div>
-
-  <div class="panel">
-    <h3 style="margin-top:0;">Nhật ký lịch sử Bật / Tắt đèn & Biến động cảm biến (Toàn bộ dữ liệu)</h3>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Thời gian</th>
-            <th>Trạng thái Đèn (A1)</th>
-            <th>Nhiệt độ (S1)</th>
-            <th>Chuyển động (S2)</th>
-          </tr>
-        </thead>
-        <tbody id="logBody"></tbody>
-      </table>
-    </div>
   </div>
 </div>
 
@@ -168,26 +147,10 @@
     document.getElementById('updTime').textContent = d.updated_at || '--';
   }
 
-  function prependLogRow(time, s1, s2, a1) {
-    const tbody = document.getElementById('logBody');
-    const tr = document.createElement('tr');
-    const badge = a1
-      ? '<span class="badge">BẬT ĐÈN</span>'
-      : '<span class="badge off">TẮT ĐÈN</span>';
-    tr.innerHTML = `
-      <td>${time}</td>
-      <td>${badge}</td>
-      <td>${Number(s1).toFixed(1)} &deg;C</td>
-      <td>${s2 ? 'Có chuyển động (1)' : 'Không (0)'}</td>
-    `;
-    tbody.insertBefore(tr, tbody.firstChild);
-  }
-
   fetch('/api/history').then(r => r.json()).then(res => {
     document.getElementById('srvIp').textContent = res.server_ip;
     renderState(res.latest);
     allHistory = res.history || [];
-    allHistory.forEach(item => prependLogRow(item.time, item.s1, item.s2, item.a1));
     redrawCharts();
   });
 
@@ -205,11 +168,9 @@
         renderState(d);
 
         const last = allHistory.length ? allHistory[allHistory.length - 1] : null;
-        if (d.updated_at && (!last || last.s1 !== Number(d.s1) || last.s2 !== Number(d.s2) || last.a1 !== Number(d.a1))) {
-          const newItem = { time: d.updated_at, s1: Number(d.s1), s2: Number(d.s2), a1: Number(d.a1) };
-          allHistory.push(newItem);
+        if (d.updated_at && (!last || last.s1 !== Number(d.s1) || last.s2 !== Number(d.s2))) {
+          allHistory.push({ time: d.updated_at, s1: Number(d.s1), s2: Number(d.s2) });
           redrawCharts();
-          prependLogRow(newItem.time, newItem.s1, newItem.s2, newItem.a1);
         }
       }
     };
