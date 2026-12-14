@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MHGS - Hệ Thống IoT Cloud & OTA</title>
+<link rel="icon" href="data:,">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; background: #f3f6f9; margin: 0; padding: 20px; color: #1e293b; }
+  .container { max-width: 960px; margin: auto; }
+  .header { background: #fff; padding: 14px 20px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+  .badge { background: #16a34a; color: #fff; padding: 3px 10px; border-radius: 12px; font-size: 12px; font-weight: bold; }
+  .badge.off { background: #dc2626; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 18px; }
+  .card { background: #fff; padding: 18px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
+  .card-title { font-size: 14px; color: #64748b; display: flex; justify-content: space-between; }
+  .card-val { font-size: 32px; font-weight: bold; margin-top: 8px; color: #0f172a; }
+  .btn-group { display: flex; gap: 8px; margin-top: 12px; }
+  button { padding: 9px 16px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; color: #fff; }
+  .btn-on { background: #16a34a; }
+  .btn-off { background: #dc2626; }
+  .btn-ota { background: #7c3aed; }
+  .panel { background: #fff; padding: 18px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 18px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div>
+      <strong>MHGS & BÁO CÁO THỐNG KÊ IoT</strong>
+      <div style="font-size:13px;color:#64748b;">Broker: <b id="srvIp">--</b> | Firmware ESP32: <b id="fwVer">--</b> | Cập nhật: <span id="updTime">--</span></div>
+    </div>
+    <span id="wsBadge" class="badge off">WebSocket: Đang nối...</span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-title"><span>Giá trị S1 (Nhiệt độ)</span><span class="badge">Live</span></div>
+      <div class="card-val"><span id="s1Val">--</span> &deg;C</div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span>Giá trị S2 (Chuyển động PIR)</span><span class="badge">Live</span></div>
+      <div class="card-val" id="s2Val">--</div>
+    </div>
+    <div class="card">
+      <div class="card-title"><span>Cơ cấu chấp hành A1 (Đèn LED)</span><b id="a1Txt">TẮT</b></div>
+      <div class="btn-group">
+        <button class="btn-on" onclick="sendCmd('a1', 1)">BẬT ĐÈN</button>
+        <button class="btn-off" onclick="sendCmd('a1', 0)">TẮT ĐÈN</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0;">Biểu đồ lịch sử S1 & S2 (Truy xuất từ Google Sheets)</h3>
+    <canvas id="iotChart" height="95"></canvas>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0;">Cập nhật Firmware từ xa OTA (Over-The-Air)</h3>
+    <input type="file" id="binFile" accept=".bin">
+    <button class="btn-ota" onclick="uploadOTA()">Upload .bin & Kích hoạt OTA qua MQTT</button>
+    <p id="otaMsg" style="font-size:14px;color:#4c1d95;margin-bottom:0;"></p>
+  </div>
+</div>
+
+<script>
+  const ctx = document.getElementById('iotChart').getContext('2d');
+  const chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        { label: 'Nhiệt độ S1 (°C)', data: [], borderColor: '#2563eb', tension: 0.25 },
+        { label: 'Chuyển động S2 (0/1)', data: [], borderColor: '#f59e0b', tension: 0.1 }
+      ]
+    },
+    options: { animation: false, responsive: true }
+  });
+
+  function renderState(d) {
+    document.getElementById('s1Val').textContent = Number(d.s1).toFixed(1);
+    document.getElementById('s2Val').textContent = d.s2;
+    document.getElementById('a1Txt').textContent = d.a1 ? 'BẬT' : 'TẮT';
+    document.getElementById('fwVer').textContent = 'v' + d.fw;
+    document.getElementById('updTime').textContent = d.updated_at || '--';
+  }
+
+  fetch('/api/history').then(r => r.json()).then(res => {
+    document.getElementById('srvIp').textContent = res.server_ip;
+    renderState(res.latest);
+    res.history.forEach(item => {
+      chart.data.labels.push(item.time);
+      chart.data.datasets[0].data.push(item.s1);
+      chart.data.datasets[1].data.push(item.s2);
+    });
+    chart.update();
+  });
+
+  function connectWS() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    const badge = document.getElementById('wsBadge');
+
+    ws.onopen = () => { badge.textContent = 'WebSocket: Trực tuyến'; badge.classList.remove('off'); };
+    ws.onclose = () => { badge.textContent = 'WebSocket: Mất kết nối'; badge.classList.add('off'); setTimeout(connectWS, 2000); };
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      if (msg.type === 'telemetry') {
+        const d = msg.data;
+        renderState(d);
+        if (d.updated_at && chart.data.labels[chart.data.labels.length - 1] !== d.updated_at) {
+          chart.data.labels.push(d.updated_at);
+          chart.data.datasets[0].data.push(d.s1);
+          chart.data.datasets[1].data.push(d.s2);
+          if (chart.data.labels.length > 25) {
+            chart.data.labels.shift();
+            chart.data.datasets[0].data.shift();
+            chart.data.datasets[1].data.shift();
+          }
+          chart.update();
+        }
+      }
+    };
+  }
+  connectWS();
+
+  function sendCmd(device, state) {
+    fetch('/api/control', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device, state })
+    });
+  }
+
+  function uploadOTA() {
+    const fileInput = document.getElementById('binFile');
+    const msg = document.getElementById('otaMsg');
+    if (!fileInput.files.length) { alert('Hãy chọn file firmware.bin trước!'); return; }
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    msg.textContent = 'Đang tải file .bin lên Server và gửi lệnh MQTT OTA...';
+
+    fetch('/api/ota/upload', { method: 'POST', body: formData })
+      .then(r => r.json())
+      .then(res => {
+        msg.textContent = 'Đã gửi lệnh OTA! ESP32 đang tải từ: ' + res.ota_url + ' và sẽ tự Reboot sau ~10 giây.';
+      })
+      .catch(() => { msg.textContent = 'Lỗi upload file OTA!'; });
+  }
+</script>
+</body>
+</html>
