@@ -5,8 +5,8 @@ import asyncio
 import threading
 from datetime import datetime, timezone, timedelta
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Request
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 import paho.mqtt.client as mqtt
 import gspread
@@ -23,10 +23,7 @@ GOOGLE_CREDS_JSON = os.getenv("GOOGLE_CREDS_JSON", "")
 
 TOPIC_TELEMETRY = "iot/telemetry"
 TOPIC_CONTROL = "iot/control"
-TOPIC_OTA = "iot/ota"
 
-FIRMWARE_DIR = "firmware"
-os.makedirs(FIRMWARE_DIR, exist_ok=True)
 VN_TZ = timezone(timedelta(hours=7))
 
 latest_state = {"s1": 0.0, "s2": 0, "a1": 0, "fw": "1.0", "updated_at": "--"}
@@ -172,24 +169,6 @@ async def control_actuator(cmd: ControlCmd):
     mqtt_client.publish(TOPIC_CONTROL, payload)
     await broadcast_ws({"type": "telemetry", "data": latest_state})
     return {"status": "ok", "sent": payload}
-
-@app.post("/api/ota/upload")
-async def upload_ota_firmware(request: Request, file: UploadFile = File(...)):
-    save_path = os.path.join(FIRMWARE_DIR, "firmware.bin")
-    content = await file.read()
-    with open(save_path, "wb") as f:
-        f.write(content)
-
-    base_url = str(request.base_url).rstrip("/").replace("http://", "https://")
-    ota_url = f"{base_url}/firmware/firmware.bin"
-    payload = json.dumps({"url": ota_url}, separators=(",", ":"))
-    mqtt_client.publish(TOPIC_OTA, payload)
-    return {"status": "ok", "ota_url": ota_url, "size_bytes": len(content)}
-
-@app.get("/firmware/{filename}")
-async def download_firmware(filename: str):
-    path = os.path.join(FIRMWARE_DIR, filename)
-    return FileResponse(path, media_type="application/octet-stream", filename=filename)
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):

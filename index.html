@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MHGS - Hệ Thống IoT Cloud & OTA</title>
+<title>MHGS - Hệ Thống IoT Cloud</title>
 <link rel="icon" href="data:,">
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <style>
@@ -20,7 +20,6 @@
   button { padding: 9px 16px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; color: #fff; }
   .btn-on { background: #16a34a; }
   .btn-off { background: #dc2626; }
-  .btn-ota { background: #7c3aed; }
   .panel { background: #fff; padding: 18px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 18px; }
 </style>
 </head>
@@ -55,13 +54,6 @@
   <div class="panel">
     <h3 style="margin-top:0;">Biểu đồ lịch sử S1 & S2 (Truy xuất từ Google Sheets)</h3>
     <canvas id="iotChart" height="95"></canvas>
-  </div>
-
-  <div class="panel">
-    <h3 style="margin-top:0;">Cập nhật Firmware từ xa OTA (Over-The-Air)</h3>
-    <input type="file" id="binFile" accept=".bin">
-    <button class="btn-ota" onclick="uploadOTA()">Upload .bin & Kích hoạt OTA qua MQTT</button>
-    <p id="otaMsg" style="font-size:14px;color:#4c1d95;margin-bottom:0;"></p>
   </div>
 </div>
 
@@ -132,22 +124,6 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ device, state })
     });
-  }
-
-  function uploadOTA() {
-    const fileInput = document.getElementById('binFile');
-    const msg = document.getElementById('otaMsg');
-    if (!fileInput.files.length) { alert('Hãy chọn file firmware.bin trước!'); return; }
-    const formData = new FormData();
-    formData.append('file', fileInput.files[0]);
-    msg.textContent = 'Đang tải file .bin lên Server và gửi lệnh MQTT OTA...';
-
-    fetch('/api/ota/upload', { method: 'POST', body: formData })
-      .then(r => r.json())
-      .then(res => {
-        msg.textContent = 'Đã gửi lệnh OTA! ESP32 đang tải từ: ' + res.ota_url + ' và sẽ tự Reboot sau ~10 giây.';
-      })
-      .catch(() => { msg.textContent = 'Lỗi upload file OTA!'; });
   }
 </script>
 </body>
