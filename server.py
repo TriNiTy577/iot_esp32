@@ -27,13 +27,14 @@ TOPIC_CONTROL = "iot/control"
 VN_TZ = timezone(timedelta(hours=7))
 
 latest_state = {"s1": 0.0, "s2": 0, "a1": 0, "fw": "1.0", "updated_at": "--"}
+last_logged_state = None  # Lưu mốc dữ liệu lần cuối đã ghi vào Google Sheet
 ws_clients: list[WebSocket] = []
 main_loop = None
 worksheet = None
 sheet_lock = threading.Lock()
 
 def init_gsheet():
-    global worksheet
+    global worksheet, last_logged_state, latest_state
     if not GOOGLE_CREDS_JSON:
         print("[Warning] Chưa cấu hình GOOGLE_CREDS_JSON")
         return
@@ -46,6 +47,22 @@ def init_gsheet():
         creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
         gc = gspread.authorize(creds)
         worksheet = gc.open_by_key(SHEET_ID).worksheet("sensor_logs")
+
+        # Lấy dòng cuối cùng trong Sheet làm mốc so sánh khi server khởi động lại
+        records = worksheet.get_all_values()
+        if len(records) > 1 and len(records[-1]) >= 5:
+            last_row = records[-1]
+            last_s1 = float(str(last_row[0]).replace(",", "."))
+            last_s2 = int(last_row[1])
+            last_a1 = int(last_row[2])
+            last_logged_state = {"s1": last_s1, "s2": last_s2, "a1": last_a1}
+            latest_state.update({
+                "s1": last_s1,
+                "s2": last_s2,
+                "a1": last_a1,
+                "fw": last_row[3],
+                "updated_at": last_row[4][5:]  # Định dạng MM-DD HH:MM:SS
+            })
         print("[Google Sheets] Kết nối thành công!")
     except Exception as e:
         print("[Google Sheets Init Error]", e)
@@ -85,32 +102,47 @@ def on_connect(client, userdata, flags, rc, *args):
     client.subscribe(TOPIC_TELEMETRY)
 
 def on_message(client, userdata, msg):
-    global latest_state
+    global latest_state, last_logged_state
     try:
         data = json.loads(msg.payload.decode("utf-8"))
         now = datetime.now(VN_TZ)
+        new_s1 = round(float(data.get("s1", 0.0)), 1)
+        new_s2 = int(data.get("s2", 0))
+        new_a1 = int(data.get("a1", latest_state["a1"]))
+
         latest_state = {
-            "s1": float(data.get("s1", 0.0)),
-            "s2": int(data.get("s2", 0)),
-            "a1": int(data.get("a1", latest_state["a1"])),
+            "s1": new_s1,
+            "s2": new_s2,
+            "a1": new_a1,
             "fw": str(data.get("fw", "1.0")),
-            "updated_at": now.strftime("%H:%M:%S")
+            "updated_at": now.strftime("%m-%d %H:%M:%S")
         }
 
+        # Luôn đẩy xuống WebSocket để cập nhật trạng thái Live trên các thẻ
         if main_loop:
             asyncio.run_coroutine_threadsafe(
                 broadcast_ws({"type": "telemetry", "data": latest_state}),
                 main_loop
             )
 
-        row = [
-            latest_state["s1"],
-            latest_state["s2"],
-            latest_state["a1"],
-            latest_state["fw"],
-            now.strftime("%Y-%m-%d %H:%M:%S")
-        ]
-        threading.Thread(target=append_to_sheet, args=(row,), daemon=True).start()
+        # Chỉ ghi vào Google Sheet khi s1, s2 hoặc a1 có sự thay đổi
+        has_changed = (
+            last_logged_state is None
+            or new_s1 != last_logged_state["s1"]
+            or new_s2 != last_logged_state["s2"]
+            or new_a1 != last_logged_state["a1"]
+        )
+
+        if has_changed:
+            last_logged_state = {"s1": new_s1, "s2": new_s2, "a1": new_a1}
+            row = [
+                new_s1,
+                new_s2,
+                new_a1,
+                latest_state["fw"],
+                now.strftime("%Y-%m-%d %H:%M:%S")
+            ]
+            threading.Thread(target=append_to_sheet, args=(row,), daemon=True).start()
     except Exception as e:
         print("[MQTT Parse Error]", e)
 
@@ -140,13 +172,14 @@ async def serve_dashboard():
         return f.read()
 
 @app.get("/api/history")
-async def get_history(limit: int = 25):
+async def get_history():
     history = []
     if worksheet:
         try:
             with sheet_lock:
                 records = worksheet.get_all_values()
-            data_rows = records[1:][-limit:] if len(records) > 1 else []
+            # Lấy toàn bộ dữ liệu từ dòng đầu tiên đến dòng cuối cùng (bỏ hàng tiêu đề 0)
+            data_rows = records[1:] if len(records) > 1 else []
             for r in data_rows:
                 if len(r) >= 5:
                     history.append({
@@ -154,7 +187,7 @@ async def get_history(limit: int = 25):
                         "s2": int(r[1]),
                         "a1": int(r[2]),
                         "fw": r[3],
-                        "time": r[4][-8:]
+                        "time": r[4][5:]  # Hiển thị MM-DD HH:MM:SS từ đầu tới cuối
                     })
         except Exception as e:
             print("[GSheet Read Error]", e)

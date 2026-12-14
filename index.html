@@ -52,7 +52,7 @@
   </div>
 
   <div class="panel">
-    <h3 style="margin-top:0;">Biểu đồ lịch sử S1 & S2 (Truy xuất từ Google Sheets)</h3>
+    <h3 style="margin-top:0;">Biểu đồ lịch sử thay đổi S1 & S2 (Toàn bộ dữ liệu từ Google Sheets)</h3>
     <canvas id="iotChart" height="95"></canvas>
   </div>
 </div>
@@ -102,15 +102,17 @@
       if (msg.type === 'telemetry') {
         const d = msg.data;
         renderState(d);
-        if (d.updated_at && chart.data.labels[chart.data.labels.length - 1] !== d.updated_at) {
+
+        // Chỉ vẽ thêm điểm mới lên biểu đồ khi s1 hoặc s2 có sự thay đổi (giữ toàn bộ từ đầu tới cuối)
+        const s1Arr = chart.data.datasets[0].data;
+        const s2Arr = chart.data.datasets[1].data;
+        const lastS1 = s1Arr.length ? s1Arr[s1Arr.length - 1] : null;
+        const lastS2 = s2Arr.length ? s2Arr[s2Arr.length - 1] : null;
+
+        if (d.updated_at && (lastS1 !== Number(d.s1) || lastS2 !== Number(d.s2))) {
           chart.data.labels.push(d.updated_at);
-          chart.data.datasets[0].data.push(d.s1);
-          chart.data.datasets[1].data.push(d.s2);
-          if (chart.data.labels.length > 25) {
-            chart.data.labels.shift();
-            chart.data.datasets[0].data.shift();
-            chart.data.datasets[1].data.shift();
-          }
+          s1Arr.push(Number(d.s1));
+          s2Arr.push(Number(d.s2));
           chart.update();
         }
       }
