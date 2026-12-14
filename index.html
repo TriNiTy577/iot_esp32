@@ -21,6 +21,12 @@
   .btn-on { background: #16a34a; }
   .btn-off { background: #dc2626; }
   .panel { background: #fff; padding: 18px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 18px; }
+  .panel-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+  select { padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 14px; background: #fff; }
+  .table-wrap { max-height: 280px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; }
+  th, td { padding: 10px 14px; border-bottom: 1px solid #e2e8f0; }
+  th { background: #f8fafc; position: sticky; top: 0; color: #475569; }
 </style>
 </head>
 <body>
@@ -52,24 +58,107 @@
   </div>
 
   <div class="panel">
-    <h3 style="margin-top:0;">Biểu đồ lịch sử thay đổi S1 & S2 (Toàn bộ dữ liệu từ Google Sheets)</h3>
-    <canvas id="iotChart" height="95"></canvas>
+    <div class="panel-header">
+      <h3 style="margin:0;">Biểu đồ 1: Lịch sử Nhiệt độ S1 (&deg;C)</h3>
+      <div>
+        <label for="limitSelect" style="font-size:13px;color:#64748b;">Hiển thị: </label>
+        <select id="limitSelect" onchange="redrawCharts()">
+          <option value="25" selected>25 mốc gần nhất</option>
+          <option value="50">50 mốc gần nhất</option>
+          <option value="100">100 mốc gần nhất</option>
+          <option value="0">Tất cả lịch sử</option>
+        </select>
+      </div>
+    </div>
+    <canvas id="tempChart" height="75"></canvas>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0;">Biểu đồ 2: Trạng thái Chuyển động PIR (S2)</h3>
+    <canvas id="pirChart" height="65"></canvas>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0;">Nhật ký lịch sử Bật / Tắt đèn & Biến động cảm biến (Toàn bộ dữ liệu)</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Thời gian</th>
+            <th>Trạng thái Đèn (A1)</th>
+            <th>Nhiệt độ (S1)</th>
+            <th>Chuyển động (S2)</th>
+          </tr>
+        </thead>
+        <tbody id="logBody"></tbody>
+      </table>
+    </div>
   </div>
 </div>
 
 <script>
-  const ctx = document.getElementById('iotChart').getContext('2d');
-  const chart = new Chart(ctx, {
+  let allHistory = [];
+
+  const commonXAxis = {
+    ticks: { maxTicksLimit: 10, maxRotation: 30, minRotation: 0 }
+  };
+
+  const tempChart = new Chart(document.getElementById('tempChart').getContext('2d'), {
     type: 'line',
     data: {
       labels: [],
-      datasets: [
-        { label: 'Nhiệt độ S1 (°C)', data: [], borderColor: '#2563eb', tension: 0.25 },
-        { label: 'Chuyển động S2 (0/1)', data: [], borderColor: '#f59e0b', tension: 0.1 }
-      ]
+      datasets: [{
+        label: 'Nhiệt độ S1 (°C)',
+        data: [],
+        borderColor: '#2563eb',
+        backgroundColor: 'rgba(37, 99, 235, 0.1)',
+        fill: true,
+        tension: 0.25
+      }]
     },
-    options: { animation: false, responsive: true }
+    options: { animation: false, responsive: true, scales: { x: commonXAxis } }
   });
+
+  const pirChart = new Chart(document.getElementById('pirChart').getContext('2d'), {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [{
+        label: 'Chuyển động PIR S2 (0: Không / 1: Có)',
+        data: [],
+        borderColor: '#f59e0b',
+        backgroundColor: 'rgba(245, 158, 11, 0.12)',
+        fill: true,
+        stepped: true
+      }]
+    },
+    options: {
+      animation: false,
+      responsive: true,
+      scales: {
+        x: commonXAxis,
+        y: { min: 0, max: 1.2, ticks: { stepSize: 1 } }
+      }
+    }
+  });
+
+  function redrawCharts() {
+    const limit = Number(document.getElementById('limitSelect').value);
+    const sliceData = limit > 0 ? allHistory.slice(-limit) : allHistory;
+    const hidePoints = sliceData.length > 60 ? 0 : 3;
+
+    const labels = sliceData.map(i => i.time);
+
+    tempChart.data.labels = labels;
+    tempChart.data.datasets[0].data = sliceData.map(i => i.s1);
+    tempChart.data.datasets[0].pointRadius = hidePoints;
+    tempChart.update();
+
+    pirChart.data.labels = labels;
+    pirChart.data.datasets[0].data = sliceData.map(i => i.s2);
+    pirChart.data.datasets[0].pointRadius = hidePoints;
+    pirChart.update();
+  }
 
   function renderState(d) {
     document.getElementById('s1Val').textContent = Number(d.s1).toFixed(1);
@@ -79,15 +168,27 @@
     document.getElementById('updTime').textContent = d.updated_at || '--';
   }
 
+  function prependLogRow(time, s1, s2, a1) {
+    const tbody = document.getElementById('logBody');
+    const tr = document.createElement('tr');
+    const badge = a1
+      ? '<span class="badge">BẬT ĐÈN</span>'
+      : '<span class="badge off">TẮT ĐÈN</span>';
+    tr.innerHTML = `
+      <td>${time}</td>
+      <td>${badge}</td>
+      <td>${Number(s1).toFixed(1)} &deg;C</td>
+      <td>${s2 ? 'Có chuyển động (1)' : 'Không (0)'}</td>
+    `;
+    tbody.insertBefore(tr, tbody.firstChild);
+  }
+
   fetch('/api/history').then(r => r.json()).then(res => {
     document.getElementById('srvIp').textContent = res.server_ip;
     renderState(res.latest);
-    res.history.forEach(item => {
-      chart.data.labels.push(item.time);
-      chart.data.datasets[0].data.push(item.s1);
-      chart.data.datasets[1].data.push(item.s2);
-    });
-    chart.update();
+    allHistory = res.history || [];
+    allHistory.forEach(item => prependLogRow(item.time, item.s1, item.s2, item.a1));
+    redrawCharts();
   });
 
   function connectWS() {
@@ -103,17 +204,12 @@
         const d = msg.data;
         renderState(d);
 
-        // Chỉ vẽ thêm điểm mới lên biểu đồ khi s1 hoặc s2 có sự thay đổi (giữ toàn bộ từ đầu tới cuối)
-        const s1Arr = chart.data.datasets[0].data;
-        const s2Arr = chart.data.datasets[1].data;
-        const lastS1 = s1Arr.length ? s1Arr[s1Arr.length - 1] : null;
-        const lastS2 = s2Arr.length ? s2Arr[s2Arr.length - 1] : null;
-
-        if (d.updated_at && (lastS1 !== Number(d.s1) || lastS2 !== Number(d.s2))) {
-          chart.data.labels.push(d.updated_at);
-          s1Arr.push(Number(d.s1));
-          s2Arr.push(Number(d.s2));
-          chart.update();
+        const last = allHistory.length ? allHistory[allHistory.length - 1] : null;
+        if (d.updated_at && (!last || last.s1 !== Number(d.s1) || last.s2 !== Number(d.s2) || last.a1 !== Number(d.a1))) {
+          const newItem = { time: d.updated_at, s1: Number(d.s1), s2: Number(d.s2), a1: Number(d.a1) };
+          allHistory.push(newItem);
+          redrawCharts();
+          prependLogRow(newItem.time, newItem.s1, newItem.s2, newItem.a1);
         }
       }
     };
