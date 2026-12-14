@@ -150,7 +150,7 @@ async def get_history(limit: int = 25):
             for r in data_rows:
                 if len(r) >= 5:
                     history.append({
-                        "s1": float(r[0]),
+                        "s1": float(str(r[0]).replace(",", ".")),
                         "s2": int(r[1]),
                         "a1": int(r[2]),
                         "fw": r[3],
